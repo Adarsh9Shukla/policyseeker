@@ -1,0 +1,183 @@
+
+import {
+  pgTable,
+  pgEnum,
+  uuid,
+  text,
+  integer,
+  timestamp,
+  jsonb,
+  index,
+  uniqueIndex,
+  customType,
+} from "drizzle-orm/pg-core";
+
+// PostgreSQL pgvector type.
+// The default embedding dimension is 1536.
+export const vector = customType<{
+  data: number[];
+  driverData: string;
+}>({
+  dataType() {
+    return "vector(1536)";
+  },
+  toDriver(value) {
+    return JSON.stringify(value);
+  },
+  fromDriver(value) {
+    return typeof value === "string"
+      ? JSON.parse(value)
+      : (value as number[]);
+  },
+});
+
+export const documentStatusEnum = pgEnum("document_status", [
+  "pending",
+  "uploaded",
+  "processing",
+  "ready",
+  "failed",
+]);
+
+export const documentFiletypeEnum = pgEnum("document_filetype", [
+  "pdf",
+  "docx",
+  "ppt",
+  "odt",
+  "txt",
+  "html",
+  "md",
+  "csv",
+]);
+
+export const parserTypeEnum = pgEnum("parser_type", [
+  "structured",
+  "unstructured",
+]);
+
+export interface DocumentProcessing {
+  parser: "structured" | "unstructured";
+  parserVersion?: string;
+  chunkerVersion?: string;
+  embeddingModel?: string;
+  embeddingDimension?: number;
+  errorMsg?: string;
+}
+
+export interface ChunkMetadata {
+  heading: string[];
+  pageNumber?: number;
+  fileName: string;
+  keywords: string[];
+}
+
+export const documents = pgTable(
+  "documents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+
+    userId: text("user_id").notNull(),
+
+    title: text("title").notNull(),
+
+    // Documents may contain much more than 100 characters.
+    content: text("content"),
+
+    status: documentStatusEnum("status")
+      .notNull()
+      .default("pending"),
+
+    processing: jsonb("processing")
+      .$type<DocumentProcessing>()
+      .notNull()
+      .default({
+        parser: "unstructured",
+      }),
+
+    pageCount: integer("page_count"),
+
+    filetype: documentFiletypeEnum("filetype").notNull(),
+
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow(),
+
+    updatedAt: timestamp("updated_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index("documents_user_id_idx").on(table.userId),
+    index("documents_status_idx").on(table.status),
+    index("documents_user_created_idx").on(
+      table.userId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const chunks = pgTable(
+  "chunks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, {
+        onDelete: "cascade",
+      }),
+
+    userId: text("user_id").notNull(),
+
+    chunkIndex: integer("chunk_index").notNull(),
+
+    content: text("content").notNull(),
+
+    embedding: vector("embedding").notNull(),
+
+    metadata: jsonb("metadata")
+      .$type<ChunkMetadata>()
+      .notNull()
+      .default({
+        heading: [],
+        fileName: "",
+        keywords: [],
+      }),
+
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow(),
+
+    updatedAt: timestamp("updated_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("chunks_document_chunk_unique").on(
+      table.documentId,
+      table.chunkIndex,
+    ),
+
+    index("chunks_document_id_idx").on(table.documentId),
+
+    index("chunks_user_document_idx").on(
+      table.userId,
+      table.documentId,
+    ),
+
+    index("chunks_keywords_idx").using(
+      "gin",
+      table.metadata,
+    ),
+  ],
+);
