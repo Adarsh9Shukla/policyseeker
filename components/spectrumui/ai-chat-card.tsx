@@ -4,7 +4,7 @@ import * as React from "react";
 import { motion, useInView } from "motion/react";
 import { ArrowUp, MessageCircleDashed, Plus, RefreshCw } from "lucide-react";
 
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/utils/utils";
 
 import { useTypewriter } from "@/components/spectrumui/use-typewriter";
 
@@ -101,7 +101,7 @@ export function AIChatCard({
           }}
           whileTap={{ scale: 0.9 }}
           aria-label="Reset conversation"
-          className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[18px] border border-border bg-white text-muted-foreground transition-colors hover:text-foreground dark:bg-neutral-950"
+          className="flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-[18px] border border-border bg-white text-muted-foreground transition-colors hover:text-foreground dark:bg-neutral-950"
         >
           <motion.span
             animate={{ rotate: spins * 360 }}
@@ -136,7 +136,7 @@ export function AIChatCard({
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.5, delay: 0.25, ease: "easeOut" }}
-          className="mt-1.5 max-w-[190px] text-sm leading-[22.75px] text-muted-foreground"
+          className="mt-1.5 max-w-47.5 text-sm leading-[22.75px] text-muted-foreground"
         >
           {prompt}
         </motion.p>
@@ -183,7 +183,7 @@ export function AIChatCard({
               whileTap={{ scale: 0.88 }}
               transition={{ type: "spring", bounce: 0.4, duration: 0.4 }}
               aria-label="Add files"
-              className="flex h-[30px] w-[30px] items-center justify-center rounded-[18px] border border-border bg-white text-foreground dark:bg-neutral-950"
+              className="flex h-7.5 w-7.5 items-center justify-center rounded-[18px] border border-border bg-white text-foreground dark:bg-neutral-950"
             >
               <Plus className="h-4 w-4" />
             </motion.button>
@@ -205,7 +205,7 @@ export function AIChatCard({
               }
               transition={{ duration: 0.5, ease: "easeInOut", times: [0, 0.35, 1] }}
               aria-label="Send message"
-              className="group flex h-[30px] w-[30px] items-center justify-center rounded-[18px] bg-black text-white dark:bg-white dark:text-neutral-950"
+              className="group flex h-7.5 w-7.5 items-center justify-center rounded-[18px] bg-black text-white dark:bg-white dark:text-neutral-950"
             >
               <ArrowUp className="h-4 w-4 transition-transform duration-200 group-hover:-translate-y-px" />
             </motion.button>
