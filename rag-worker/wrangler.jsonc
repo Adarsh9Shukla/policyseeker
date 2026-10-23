@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rag-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-21",
+
+  "queues": {
+    "producers": [
+      {
+        "binding": "DOCUMENT_PROCESSING_QUEUE",
+        "queue": "document-processing"
+      },
+      {
+        "binding": "DOCUMENT_EMBEDDINGS_QUEUE",
+        "queue": "document-embeddings"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "document-processing",
+        "max_batch_size": 1,
+        "max_retries": 3
+      },
+      {
+        "queue": "document-embeddings",
+        "max_batch_size": 10,
+        "max_retries": 3
+      }
+    ]
+  }
+}
