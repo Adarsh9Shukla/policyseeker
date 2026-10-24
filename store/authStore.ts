@@ -1,23 +1,9 @@
 import { create } from "zustand";
 import { authClient } from "@/lib/auth/auth-client";
 
-// Define the User and Session types based on Better Auth structures
-export interface User {
-  id: string;
-  email: string;
-  name: string;
-  image?: string | null;
-  emailVerified: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-interface Session {
-  id: string;
-  userId: string;
-  expiresAt: Date;
-  token: string;
-}
+// 1. Use Better Auth's official type inference to avoid structural mismatches
+export type User = typeof authClient.$Infer.Session.user;
+export type Session = typeof authClient.$Infer.Session.session;
 
 interface AuthState {
   user: User | null;
@@ -37,31 +23,29 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   // Fetch the current active session and user from Better Auth
   fetchSession: async () => {
-  set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null });
 
-  try {
-    const { data, error } = await authClient.getSession();
+    try {
+      const { data, error } = await authClient.getSession();
 
-    if (error) {
-      throw new Error(error.message || "Failed to fetch session");
+      if (error) {
+        throw new Error(error.message || "Failed to fetch session");
+      }
+
+      set({
+        user: data?.user ?? null,
+        session: data?.session ?? null, // This will now match without errors
+        isLoading: false,
+      });
+    } catch (err) {
+      set({
+        error: (err as Error).message,
+        user: null,
+        session: null,
+        isLoading: false,
+      });
     }
-
-    console.log("Better Auth session user:", data?.user);
-
-    set({
-      user: data?.user ?? null,
-      session: data?.session ?? null,
-      isLoading: false,
-    });
-  } catch (err) {
-    set({
-      error: (err as Error).message,
-      user: null,
-      session: null,
-      isLoading: false,
-    });
-  }
-},
+  },
 
   // Sign out the user and clear local store state
   signOut: async () => {

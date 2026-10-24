@@ -1,19 +1,9 @@
-import { z } from 'zod';
-import { baseProcedure, createTRPCRouter } from '../init';
- 
+import { createTRPCRouter } from "../init";
+import { documentRouter } from "./document";
+import { apiKeyRouter } from "./user";
 export const appRouter = createTRPCRouter({
-  hello: baseProcedure
-    .input(
-      z.object({
-        text: z.string(),
-      }),
-    )
-    .query((opts) => {
-      return {
-        greeting: `hello ${opts.input.text}`,
-      };
-    }),
+  documents: documentRouter,
+  user: apiKeyRouter,
 });
- 
-// export type definition of API
+
 export type AppRouter = typeof appRouter;

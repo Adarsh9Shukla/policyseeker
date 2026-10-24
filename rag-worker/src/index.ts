@@ -1,8 +1,28 @@
+import {
+  generateDocumentEmbedding,
+  getDocumentApiKey,
+  verifyDocumentOwnership,
+} from "./lib/byok";
+import { createChunks, saveChunk } from "./lib/chunking";
+import { updateDocumentStatus } from "./lib/document-status";
+import {
+  setExpectedChunkCount,
+  updateCompletionStatus,
+} from "./lib/document-progress";
+import { createKeywords } from "./lib/keywords";
+import { withGeminiRetry } from "./lib/rate-limit";
+import {
+  DocumentEmbeddingJob,
+  DocumentProcessingJob,
+  validateDocumentJob,
+  validateEmbeddingJob,
+} from "./types/job";
 import { extractText, getDocumentProxy } from "unpdf";
 
 const BUCKET = "policy-documents";
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const MAX_PDF_PAGES = 500;
+const QUEUE_BATCH_SIZE = 100;
 
 export interface Env {
   DOCUMENT_PROCESSING_QUEUE: Queue<DocumentProcessingJob>;
@@ -11,90 +31,35 @@ export interface Env {
   QUEUE_API_SECRET: string;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
-}
 
-interface DocumentProcessingJob {
-  type: "process-document";
-  documentId: string;
-  userId: string;
-  storagePath: string;
-  filetype: string;
-}
-
-interface DocumentEmbeddingJob {
-  type: "embed-chunk";
-  documentId: string;
-  userId: string;
-  chunkIndex: number;
-  content: string;
-}
-
-function validateDocumentJob(
-  value: unknown,
-): value is DocumentProcessingJob {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const job = value as Record<string, unknown>;
-
-  return (
-    job.type === "process-document" &&
-    typeof job.documentId === "string" &&
-    job.documentId.length > 0 &&
-    typeof job.userId === "string" &&
-    job.userId.length > 0 &&
-    typeof job.storagePath === "string" &&
-    typeof job.filetype === "string"
-  );
-}
-
-function chunkText(
-  text: string,
-  chunkSize = 1000,
-  overlap = 150,
-): string[] {
-  const chunks: string[] = [];
-
-  let start = 0;
-
-  while (start < text.length) {
-    const end = Math.min(start + chunkSize, text.length);
-    const content = text.slice(start, end).trim();
-
-    if (content) {
-      chunks.push(content);
-    }
-
-    if (end === text.length) {
-      break;
-    }
-
-    start = end - overlap;
-  }
-
-  return chunks;
+  DB_URL: string;
+  API_ENCRYPTION_KEY: string;
 }
 
 async function downloadPdf(
   job: DocumentProcessingJob,
   env: Env,
 ): Promise<Uint8Array> {
-  // This initial implementation supports PDFs only.
+  console.log("📥 [downloadPdf] Starting download for document:", {
+    documentId: job.documentId,
+    storagePath: job.storagePath,
+  });
+
   if (job.filetype !== "pdf") {
-    throw new Error("Unsupported filetype: this worker currently supports PDFs only.");
+    throw new Error("This worker currently supports PDFs only.");
   }
 
-  // Match the storage path format used by your upload procedure:
-  // userId/documentId/filename
   const expectedPrefix = `${job.userId}/${job.documentId}/`;
 
   if (
     !job.storagePath.startsWith(expectedPrefix) ||
     job.storagePath.includes("\\") ||
-    job.storagePath.split("/").some(
-      (segment) => !segment || segment === "." || segment === "..",
-    )
+    job.storagePath
+      .split("/")
+      .some(
+        (segment) =>
+          !segment || segment === "." || segment === "..",
+      )
   ) {
     throw new Error("Invalid storage path.");
   }
@@ -122,9 +87,21 @@ async function downloadPdf(
     );
   }
 
+  const contentLength = Number(response.headers.get("content-length"));
+
+  if (
+    Number.isFinite(contentLength) &&
+    contentLength > MAX_FILE_SIZE
+  ) {
+    throw new Error("PDF exceeds the 5 MiB limit.");
+  }
+
   const buffer = await response.arrayBuffer();
 
-  if (buffer.byteLength === 0 || buffer.byteLength > MAX_FILE_SIZE) {
+  if (
+    buffer.byteLength === 0 ||
+    buffer.byteLength > MAX_FILE_SIZE
+  ) {
     throw new Error("PDF is empty or exceeds the 5 MiB limit.");
   }
 
@@ -135,6 +112,7 @@ async function downloadPdf(
     throw new Error("Downloaded file does not have a valid PDF signature.");
   }
 
+  console.log("✅ [downloadPdf] PDF downloaded successfully, bytes:", bytes.byteLength);
   return bytes;
 }
 
@@ -142,10 +120,29 @@ async function processDocument(
   job: DocumentProcessingJob,
   env: Env,
 ): Promise<void> {
-  console.log("Downloading document:", job.documentId);
+  console.log("📄 [processDocument] Document processing started:", {
+    documentId: job.documentId,
+    userId: job.userId,
+    storagePath: job.storagePath,
+  });
 
+  // 1. Verify document ownership.
+  const document = await verifyDocumentOwnership(job, env);
+
+  if (job.storagePath !== document.storagePath) {
+    throw new Error("Document storage path mismatch.");
+  }
+
+  // 2. Mark the document as processing.
+  await updateDocumentStatus(
+    env,
+    job.documentId,
+    job.userId,
+    "processing",
+  );
+
+  // 3. Download and extract the PDF.
   const bytes = await downloadPdf(job, env);
-
   const pdf = await getDocumentProxy(bytes);
 
   if (pdf.numPages > MAX_PDF_PAGES) {
@@ -158,32 +155,136 @@ async function processDocument(
     mergePages: true,
   });
 
+  console.log("📃 [processDocument] PDF text extracted:", {
+    documentId: job.documentId,
+    totalPages,
+    textLength: text?.length ?? 0,
+  });
+
   if (typeof text !== "string" || !text.trim()) {
     throw new Error(
       "No extractable text found. Scanned PDFs may require OCR.",
     );
   }
 
-  const chunks = chunkText(text);
+  // 4. Split the extracted text into chunks.
+  const fileName = job.storagePath.split("/").pop() ?? "unknown";
+
+  const chunks = await createChunks(text, { fileName });
 
   if (chunks.length === 0) {
-    throw new Error("PDF produced no usable text chunks.");
+    throw new Error("Chunking produced no chunks.");
   }
 
-  // Don't log document contents or user data.
-  console.log("PDF text extraction completed:", {
+  console.log("✂️ [processDocument] Document chunking completed:", {
     documentId: job.documentId,
     totalPages,
-    characterCount: text.length,
     chunkCount: chunks.length,
   });
 
-  // Intentionally not enqueueing chunks yet.
-  // The embedding consumer currently doesn't persist them.
+  const processingGeneration = crypto.randomUUID();
+
+  // 5. Store the expected count BEFORE publishing any chunk jobs.
+  await setExpectedChunkCount(
+    env.DB_URL,
+    job.documentId,
+    job.userId,
+    chunks.length,
+    processingGeneration
+  );
+
+  // 6. Publish chunks in batches and await every send.
+  for (let i = 0; i < chunks.length; i += 100) {
+    const batch = chunks.slice(i, i + 100);
+
+    await env.DOCUMENT_EMBEDDINGS_QUEUE.sendBatch(
+      batch.map((chunk) => ({
+        body: {
+          type: "embed-chunk" as const,
+          documentId: job.documentId,
+          userId: job.userId,
+          chunkIndex: chunk.chunkIndex,
+          content: chunk.content,
+          metadata: chunk.metadata,
+          processingGeneration,
+        },
+      })),
+    );
+  }
+
+  console.log("📤 [processDocument] Embedding jobs queued:", {
+    documentId: job.documentId,
+    chunkCount: chunks.length,
+    processingGeneration,
+  });
+}
+
+async function processEmbedding(
+  job: DocumentEmbeddingJob,
+  env: Env,
+): Promise<void> {
+  console.log("🧠 [processEmbedding] Processing embedding chunk:", {
+    documentId: job.documentId,
+    chunkIndex: job.chunkIndex,
+  });
+
+  // 1. Confirm that the document still belongs to this user.
+  await verifyDocumentOwnership(
+    {
+      documentId: job.documentId,
+      userId: job.userId,
+    },
+    env,
+  );
+
+  // 2. Retrieve and decrypt the user's API key.
+  const api = await getDocumentApiKey(job, env);
+
+  // 3. Generate the embedding with rate limiting and retries.
+  const embedding = await withGeminiRetry(() =>
+    generateDocumentEmbedding(api.apiKey, job.content),
+  );
+
+  // 4. Generate keywords.
+  const keywordData = createKeywords(job.content, 12);
+
+  // 5. Build metadata, preserving chunking metadata.
+  const metadata = {
+    ...job.metadata,
+    ...keywordData,
+    characterCount: job.content.length,
+    wordCount: job.content.trim().split(/\s+/).filter(Boolean).length,
+  };
+
+  // 6. Persist the chunk before updating progress.
+  await saveChunk(env.DB_URL, {
+    documentId: job.documentId,
+    userId: job.userId,
+    chunkIndex: job.chunkIndex,
+    content: job.content,
+    embedding,
+    metadata,
+  });
+
+  // 7. Recount persisted chunks and mark ready only when all exist.
+  await updateCompletionStatus(
+    env.DB_URL,
+    job.documentId,
+    job.userId,
+    job.processingGeneration,
+  );
+
+  console.log("💾 [processEmbedding] Chunk embedded and saved successfully:", {
+    documentId: job.documentId,
+    chunkIndex: job.chunkIndex,
+  });
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+  ): Promise<Response> {
     const url = new URL(request.url);
 
     if (
@@ -209,15 +310,19 @@ export default {
     }
 
     if (!validateDocumentJob(body)) {
-      return new Response("Invalid job payload", { status: 400 });
+      return Response.json(
+        { error: "Invalid job payload" },
+        { status: 400 },
+      );
     }
 
     try {
       await env.DOCUMENT_PROCESSING_QUEUE.send(body);
+      console.log("📥 [fetch] Successfully enqueued document job:", (body as DocumentProcessingJob).documentId);
 
       return Response.json({ success: true });
     } catch (error) {
-      console.error("Failed to enqueue document:", error);
+      console.error("❌ [fetch] Failed to enqueue document:", error);
 
       return Response.json(
         { success: false, error: "Failed to enqueue document." },
@@ -227,37 +332,70 @@ export default {
   },
 
   async queue(
-    batch: MessageBatch<DocumentProcessingJob | DocumentEmbeddingJob>,
+    batch: MessageBatch<
+      DocumentProcessingJob | DocumentEmbeddingJob
+    >,
     env: Env,
   ): Promise<void> {
-    if (batch.queue !== "document-processing") {
-      // Embedding jobs must not be acknowledged until the embedding
-      // consumer has been implemented.
-      console.error("Unexpected queue:", batch.queue);
+    console.log("📥 [queue] Queue batch received:", {
+      queue: batch.queue,
+      messages: batch.messages.length,
+    });
 
-      for (const message of batch.messages) {
-        message.retry();
-      }
+    switch (batch.queue) {
+      case "document-processing": {
+        for (const message of batch.messages) {
+          console.log("📨 [queue:document-processing] Processing message attempts:", message.attempts);
+          try {
+            const job: unknown = message.body;
 
-      return;
-    }
+            if (!validateDocumentJob(job)) {
+              console.error("❌ [queue:document-processing] Invalid document-processing job");
+              message.ack();
+              continue;
+            }
 
-    for (const message of batch.messages) {
-      try {
-        const job: unknown = message.body;
-
-        if (!validateDocumentJob(job)) {
-          console.error("Invalid document-processing job.");
-          message.ack();
-          continue;
+            await processDocument(job, env);
+            message.ack();
+          } catch (error) {
+            console.error("❌ [queue:document-processing] Document processing failed:", error);
+            message.retry();
+          }
         }
 
-        await processDocument(job, env);
+        break;
+      }
 
-        message.ack();
-      } catch (error) {
-        console.error("Document processing failed:", error);
-        message.retry();
+      case "document-embeddings": {
+        for (const message of batch.messages) {
+          console.log("📨 [queue:document-embeddings] Processing message attempts:", message.attempts);
+          try {
+            const job: unknown = message.body;
+
+            if (!validateEmbeddingJob(job)) {
+              console.error("❌ [queue:document-embeddings] Invalid embedding job");
+              message.ack();
+              continue;
+            }
+
+            await processEmbedding(job, env);
+
+            message.ack();
+          } catch (error) {
+            console.error("❌ [queue:document-embeddings] Embedding processing failed:", error);
+            message.retry();
+          }
+        }
+
+        break;
+      }
+
+      default: {
+        console.error("❌ [queue] Unexpected queue name:", batch.queue);
+
+        for (const message of batch.messages) {
+          message.retry();
+        }
       }
     }
   },
