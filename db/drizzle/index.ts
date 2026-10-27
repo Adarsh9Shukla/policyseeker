@@ -1,12 +1,15 @@
-import { neon } from '@neondatabase/serverless';
-import { drizzle } from 'drizzle-orm/neon-http';
+import "dotenv/config";
+import net from "node:net";
 
-if (!process.env.DB_URL) {
-  throw new Error('DB_URL is not configured');
-}
+net.setDefaultAutoSelectFamily(false);
 
-const sql = neon(process.env.DB_URL);
+import { neon } from "@neondatabase/serverless";
+import { drizzle } from "drizzle-orm/neon-http";
 
-export const db = drizzle({
-  client: sql,
+import * as schema from "./schema/index";
+
+const sql = neon(process.env.DB_URL!);
+
+export const db = drizzle(sql, {
+  schema,
 });

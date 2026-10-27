@@ -12,18 +12,22 @@ import {
   customType,
 } from "drizzle-orm/pg-core";
 
-// PostgreSQL pgvector type.
-// The default embedding dimension is 1536.
 export const vector = customType<{
   data: number[];
   driverData: string;
 }>({
   dataType() {
-    return "vector(1536)";
+    return "vector(768)";
   },
+
   toDriver(value) {
+    if (value.length !== 768) {
+      throw new Error("Expected a 768-dimensional embedding");
+    }
+
     return JSON.stringify(value);
   },
+
   fromDriver(value) {
     return typeof value === "string"
       ? JSON.parse(value)
@@ -61,7 +65,20 @@ export interface DocumentProcessing {
   chunkerVersion?: string;
   embeddingModel?: string;
   embeddingDimension?: number;
+  expectedChunks?: number;
+  completedChunks?: number;
+  processingGeneration?: string;
   errorMsg?: string;
+}
+
+
+export interface ChunkKeyword {
+  keyword: string;
+  normalized: string;
+  score: number;
+  ngramSize: number;
+  occurrences: number;
+  sentenceIds: number[];
 }
 
 export interface ChunkMetadata {
@@ -69,8 +86,10 @@ export interface ChunkMetadata {
   pageNumber?: number;
   fileName: string;
   keywords: string[];
+  keywordDetails?: ChunkKeyword[];
+  characterCount?: number;
+  wordCount?: number;
 }
-
 export const documents = pgTable(
   "documents",
   {
@@ -93,7 +112,7 @@ export const documents = pgTable(
       .default({
         parser: "unstructured",
       }),
-
+storagePath: text("storage_path"),
     pageCount: integer("page_count"),
 
     filetype: documentFiletypeEnum("filetype").notNull(),
