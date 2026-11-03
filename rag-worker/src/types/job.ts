@@ -35,7 +35,7 @@ export function validateDocumentJob(
     job.userId.length > 0 &&
     typeof job.storagePath === "string" &&
     job.storagePath.length > 0 &&
-    job.filetype === "pdf"
+    ["pdf", "txt", "html", "md", "csv"].includes(String(job.filetype))
   );
 }
 

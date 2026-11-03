@@ -78,6 +78,12 @@ function decodeBase64(value: string): Uint8Array {
   return bytes;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 
 export async function decryptApiKey(
   encryptedValue: string,
@@ -107,7 +113,7 @@ export async function decryptApiKey(
 
   const key = await crypto.subtle.importKey(
     "raw",
-    rawKey,
+    toArrayBuffer(rawKey),
     { name: "AES-GCM" },
     false,
     ["decrypt"],
@@ -126,11 +132,11 @@ export async function decryptApiKey(
     const plaintext = await crypto.subtle.decrypt(
       {
         name: "AES-GCM",
-        iv,
+        iv: toArrayBuffer(iv),
         tagLength: 128,
       },
       key,
-      combined,
+      toArrayBuffer(combined),
     );
 
     return new TextDecoder().decode(plaintext);
