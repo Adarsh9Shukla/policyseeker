@@ -1,7 +1,6 @@
 "use client";
 
 import { lazy, Suspense } from "react";
-
 import ChatSkeleton from "@/components/chat/chat-skeleton";
 
 const ChatClient = lazy(

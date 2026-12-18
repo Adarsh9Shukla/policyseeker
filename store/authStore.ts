@@ -5,6 +5,8 @@ import { authClient } from "@/lib/auth/auth-client";
 export type User = typeof authClient.$Infer.Session.user;
 export type Session = typeof authClient.$Infer.Session.session;
 
+let sessionRequest: Promise<void> | null = null;
+
 interface AuthState {
   user: User | null;
   session: Session | null;
@@ -23,28 +25,36 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   // Fetch the current active session and user from Better Auth
   fetchSession: async () => {
-    set({ isLoading: true, error: null });
+    if (sessionRequest) return sessionRequest;
 
-    try {
-      const { data, error } = await authClient.getSession();
+    sessionRequest = (async () => {
+      set({ isLoading: true, error: null });
 
-      if (error) {
-        throw new Error(error.message || "Failed to fetch session");
+      try {
+        const { data, error } = await authClient.getSession();
+
+        if (error) {
+          throw new Error(error.message || "Failed to fetch session");
+        }
+
+        set({
+          user: data?.user ?? null,
+          session: data?.session ?? null,
+          isLoading: false,
+        });
+      } catch (err) {
+        set({
+          error: (err as Error).message,
+          user: null,
+          session: null,
+          isLoading: false,
+        });
+      } finally {
+        sessionRequest = null;
       }
+    })();
 
-      set({
-        user: data?.user ?? null,
-        session: data?.session ?? null, // This will now match without errors
-        isLoading: false,
-      });
-    } catch (err) {
-      set({
-        error: (err as Error).message,
-        user: null,
-        session: null,
-        isLoading: false,
-      });
-    }
+    return sessionRequest;
   },
 
   // Sign out the user and clear local store state

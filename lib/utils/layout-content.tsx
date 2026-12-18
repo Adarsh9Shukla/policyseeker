@@ -14,7 +14,7 @@ export default function LayoutContent({
     <>
       {pathname !== "/login" && <AppSidebar />}
 
-      <div className="min-h-screen pl-0 md:pl-16">
+      <div className="min-h-screen">
         {children}
       </div>
     </>

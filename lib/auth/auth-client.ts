@@ -3,9 +3,8 @@ import { inferAdditionalFields, magicLinkClient } from "better-auth/client/plugi
 import { auth } from "./auth";
 export const authClient = createAuthClient({
   plugins: [
-            magicLinkClient(),
-            inferAdditionalFields<typeof auth>(),
-            ], 
-            baseURL: "http://localhost:3000"
+    magicLinkClient(),
+    inferAdditionalFields<typeof auth>(),
+  ],
 })
-export const { signIn, signUp, useSession } = createAuthClient()
+export const { signIn, signUp, useSession } = authClient

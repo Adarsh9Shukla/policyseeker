@@ -3,6 +3,7 @@ import { basename, extname } from "node:path";
 
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { and, desc, eq } from "drizzle-orm";
 
 import { db } from "@/db/drizzle";
 import { documents } from "@/db/drizzle/schema/documents";
@@ -17,10 +18,6 @@ const MAX_BASE64_LENGTH = Math.ceil(MAX_FILE_SIZE / 3) * 4;
 
 const supportedExtensions = [
   "pdf",
-  "docx",
-  "ppt",
-  "pptx",
-  "odt",
   "txt",
   "html",
   "htm",
@@ -30,10 +27,6 @@ const supportedExtensions = [
 
 const extensionToFiletype = {
   pdf: "pdf",
-  docx: "docx",
-  ppt: "ppt",
-  pptx: "ppt",
-  odt: "odt",
   txt: "txt",
   html: "html",
   htm: "html",
@@ -78,7 +71,7 @@ export const documentRouter = createTRPCRouter({
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "Unsupported file type. Supported types: PDF, DOCX, PPT/PPTX, ODT, TXT, HTML, Markdown, and CSV.",
+            "Unsupported file type. Supported types: PDF, TXT, Markdown, HTML, and CSV.",
         });
       }
 
@@ -115,10 +108,6 @@ export const documentRouter = createTRPCRouter({
 
       const contentTypeByExtension: Record<string, string> = {
         pdf: "application/pdf",
-        docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ppt: "application/vnd.ms-powerpoint",
-        pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        odt: "application/vnd.oasis.opendocument.text",
         txt: "text/plain",
         html: "text/html",
         htm: "text/html",
@@ -232,5 +221,67 @@ export const documentRouter = createTRPCRouter({
         document,
         processingQueued: true as const,
       };
+    }),
+
+  list: protectedProcedure.query(async ({ ctx }) => {
+    return db
+      .select({
+        id: documents.id,
+        title: documents.title,
+        status: documents.status,
+        filetype: documents.filetype,
+        processing: documents.processing,
+        createdAt: documents.createdAt,
+      })
+      .from(documents)
+      .where(eq(documents.userId, ctx.session.user.id))
+      .orderBy(desc(documents.createdAt))
+      .limit(50);
+  }),
+
+  delete: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+
+      const [doc] = await db
+        .select({
+          id: documents.id,
+          storagePath: documents.storagePath,
+        })
+        .from(documents)
+        .where(and(eq(documents.id, input.id), eq(documents.userId, userId)))
+        .limit(1);
+
+      if (!doc) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Document not found.",
+        });
+      }
+
+      if (doc.storagePath) {
+        const { error: storageError } = await supabaseAdmin.storage
+          .from(BUCKET)
+          .remove([doc.storagePath]);
+
+        if (storageError) {
+          console.error("Supabase delete failed:", storageError.message);
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Failed to delete file from storage.",
+          });
+        }
+      }
+
+      await db
+        .delete(documents)
+        .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)));
+
+      return { success: true as const, id: doc.id };
     }),
 });

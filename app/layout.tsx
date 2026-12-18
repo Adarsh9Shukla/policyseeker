@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { Inter, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
-
-import AppSidebar from "@/components/utlis/app-sidebar";
 import "./globals.css";
 import { ThemeProvider } from "@/components/utlis/theme-provider";
 import { TRPCReactProvider } from "@/trpc/client";
+import LayoutContent from "@/lib/utils/layout-content";
+import AuthProvider from "@/components/utlis/AuthProvider"; // Import the AuthProvider
 
 const inter = Inter({
   variable: "--font-sans",
@@ -20,7 +20,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "My AI",
+  title: "Poilcy Seeker",
   description: "Your intelligent AI assistant",
 };
 
@@ -35,24 +35,23 @@ export default function RootLayout({
       className={`${inter.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full font-sans bg-background text-foreground">
-  <ThemeProvider
-    attribute="class"
-    defaultTheme="system"
-    enableSystem
-    disableTransitionOnChange
-  >
-    <Toaster position="top-right" />
-        <TRPCReactProvider>
+      <body className="min-h-full bg-background font-sans text-foreground">
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="system"
+          enableSystem
+          disableTransitionOnChange
+        >
+          <Toaster position="top-right" />
 
-    <AppSidebar />
-
-    <div className="min-h-screen pl-0 md:pl-16">
-      {children}
-    </div>
-        </TRPCReactProvider>
-  </ThemeProvider>
-</body>
+          <TRPCReactProvider>
+            {/* Wrap your layout content with AuthProvider to hydrate session on app load */}
+            <AuthProvider>
+              <LayoutContent>{children}</LayoutContent>
+            </AuthProvider>
+          </TRPCReactProvider>
+        </ThemeProvider>
+      </body>
     </html>
   );
 }

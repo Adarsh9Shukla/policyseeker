@@ -1,4 +1,3 @@
-
 import {
   pgTable,
   pgEnum,
@@ -29,9 +28,7 @@ export const vector = customType<{
   },
 
   fromDriver(value) {
-    return typeof value === "string"
-      ? JSON.parse(value)
-      : (value as number[]);
+    return typeof value === "string" ? JSON.parse(value) : (value as number[]);
   },
 });
 
@@ -70,8 +67,13 @@ export interface DocumentProcessing {
   processingGeneration?: string;
   errorMsg?: string;
 }
-
-
+export const tsvector = customType<{
+  data: string;
+}>({
+  dataType() {
+    return "tsvector";
+  },
+});
 export interface ChunkKeyword {
   keyword: string;
   normalized: string;
@@ -102,9 +104,7 @@ export const documents = pgTable(
     // Documents may contain much more than 100 characters.
     content: text("content"),
 
-    status: documentStatusEnum("status")
-      .notNull()
-      .default("pending"),
+    status: documentStatusEnum("status").notNull().default("pending"),
 
     processing: jsonb("processing")
       .$type<DocumentProcessing>()
@@ -112,7 +112,7 @@ export const documents = pgTable(
       .default({
         parser: "unstructured",
       }),
-storagePath: text("storage_path"),
+    storagePath: text("storage_path"),
     pageCount: integer("page_count"),
 
     filetype: documentFiletypeEnum("filetype").notNull(),
@@ -133,10 +133,7 @@ storagePath: text("storage_path"),
   (table) => [
     index("documents_user_id_idx").on(table.userId),
     index("documents_status_idx").on(table.status),
-    index("documents_user_created_idx").on(
-      table.userId,
-      table.createdAt,
-    ),
+    index("documents_user_created_idx").on(table.userId, table.createdAt),
   ],
 );
 
@@ -158,15 +155,12 @@ export const chunks = pgTable(
     content: text("content").notNull(),
 
     embedding: vector("embedding").notNull(),
-
-    metadata: jsonb("metadata")
-      .$type<ChunkMetadata>()
-      .notNull()
-      .default({
-        heading: [],
-        fileName: "",
-        keywords: [],
-      }),
+    searchVector: tsvector("search_vector"),
+    metadata: jsonb("metadata").$type<ChunkMetadata>().notNull().default({
+      heading: [],
+      fileName: "",
+      keywords: [],
+    }),
 
     createdAt: timestamp("created_at", {
       withTimezone: true,
@@ -186,17 +180,16 @@ export const chunks = pgTable(
       table.documentId,
       table.chunkIndex,
     ),
-
+    index("chunks_embedding_hnsw_idx").using(
+      "hnsw",
+      table.embedding.op("vector_cosine_ops"),
+    ),
     index("chunks_document_id_idx").on(table.documentId),
 
-    index("chunks_user_document_idx").on(
-      table.userId,
-      table.documentId,
-    ),
+    index("chunks_user_document_idx").on(table.userId, table.documentId),
 
-    index("chunks_keywords_idx").using(
-      "gin",
-      table.metadata,
-    ),
+    index("chunks_keywords_idx").using("gin", table.metadata),
+
+    index("chunks_search_vector_idx").using("gin", table.searchVector),
   ],
 );

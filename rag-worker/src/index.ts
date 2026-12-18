@@ -10,7 +10,6 @@ import { extractText, getDocumentProxy } from 'unpdf';
 const BUCKET = 'policy-documents';
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const MAX_PDF_PAGES = 500;
-const QUEUE_BATCH_SIZE = 100;
 
 export interface Env {
 	DOCUMENT_PROCESSING_QUEUE: Queue<DocumentProcessingJob>;
@@ -95,7 +94,6 @@ async function processDocument(job: DocumentProcessingJob, env: Env): Promise<vo
 		throw new Error('Document storage path mismatch.');
 	}
 
-	// 2. Mark the document as processing.
 	await updateDocumentStatus(env, job.documentId, job.userId, 'processing');
 
 	// 3. Extract text from supported document formats.

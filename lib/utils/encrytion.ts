@@ -1,8 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-} from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 const ALGORITHM = "aes-256-gcm";
 
@@ -32,11 +28,7 @@ export function encryptApiKey(apiKey: string): string {
 
   const iv = randomBytes(12);
 
-  const cipher = createCipheriv(
-    ALGORITHM,
-    getEncryptionKey(),
-    iv,
-  );
+  const cipher = createCipheriv(ALGORITHM, getEncryptionKey(), iv);
 
   const encrypted = Buffer.concat([
     cipher.update(apiKey, "utf8"),
@@ -73,11 +65,7 @@ export function decryptApiKey(encryptedApiKey: string): string {
     throw new Error("Invalid encrypted API key data");
   }
 
-  const decipher = createDecipheriv(
-    ALGORITHM,
-    getEncryptionKey(),
-    iv,
-  );
+  const decipher = createDecipheriv(ALGORITHM, getEncryptionKey(), iv);
 
   decipher.setAuthTag(authTag);
 

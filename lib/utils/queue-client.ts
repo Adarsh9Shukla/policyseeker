@@ -13,7 +13,6 @@ export async function enqueueDocument(
 ): Promise<void> {
   const workerUrl = process.env.QUEUE_WORKER_URL;
   const secret = process.env.QUEUE_API_SECRET;
-console.log(workerUrl,secret);
   if (!workerUrl || !secret) {
     throw new Error("Queue worker configuration is missing");
   }
