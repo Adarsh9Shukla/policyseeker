@@ -1,8 +1,12 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { db } from "@/db/drizzle";
 import { sql } from "drizzle-orm";
 
 export async function GET() {
+  // This endpoint checks a live database connection and must run per request,
+  // not while Next.js is prerendering the route during the production build.
+  await connection();
+
   try {
     await db.execute(sql`SELECT 1`);
 
